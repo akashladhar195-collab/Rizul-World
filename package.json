@@ -1,0 +1,10 @@
+{
+  "scripts": {
+    "dev": "python3 -m http.server 4173",
+    "build": "rm -rf dist && mkdir dist && cp index.html styles.css content.js script.js dist/ && cp -R images dist/"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.20",
+    "@neon/env": "^2.1.23"
+  }
+}
