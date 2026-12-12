@@ -81,6 +81,8 @@
     const back = byId("poemBack");
     const copy = byId("poemCopy");
     const favourite = byId("poemFavourite");
+    let favouritesLoaded = false;
+    let favouriteSaveQueue = Promise.resolve();
 
     function renderCurrentPoem() {
       const poem = content.poems[activePoemIndex];
@@ -160,13 +162,19 @@
         ? favouritePoems.filter((id) => id !== poemId)
         : [...favouritePoems, poemId];
 
+      let savedLocally = true;
       try {
         window.localStorage.setItem("rizul-world-favourite-poems", JSON.stringify(favouritePoems));
-        renderCurrentPoem();
-        byId("poemStatus").textContent = favouritePoems.includes(poemId) ? "Saved to your favourites on this device." : "Removed from your favourites.";
       } catch {
-        renderCurrentPoem();
-        byId("poemStatus").textContent = "This browser couldn't save favourites. Your change will last until you leave the page.";
+        savedLocally = false;
+      }
+      renderCurrentPoem();
+      if (favouritesLoaded) {
+        saveFavouritesToNeon();
+      } else {
+        byId("poemStatus").textContent = savedLocally
+          ? "Saved on this device. Neon sync isn't available yet."
+          : "This browser couldn't save favourites. Your change will last until you leave the page.";
       }
     });
 
@@ -176,6 +184,49 @@
     } catch {
       byId("poemStatus").textContent = "Saved favourites aren't available in this browser.";
     }
+
+    function saveFavouritesToNeon() {
+      favouriteSaveQueue = favouriteSaveQueue
+        .then(async () => {
+          const response = await fetch("/api/favourites", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ poemIds: favouritePoems })
+          });
+          if (!response.ok) throw new Error(`Neon returned ${response.status}.`);
+        })
+        .then(() => {
+          byId("poemStatus").textContent = "Your favourites are saved on this browser.";
+        })
+        .catch(() => {
+          byId("poemStatus").textContent = "Neon couldn't save your favourites. They remain on this device.";
+        });
+      return favouriteSaveQueue;
+    }
+
+    async function loadFavouritesFromNeon() {
+      try {
+        const response = await fetch("/api/favourites");
+        if (!response.ok) throw new Error(`Neon returned ${response.status}.`);
+        const result = await response.json();
+        if (!result || !Array.isArray(result.poemIds)) throw new Error("Neon returned invalid favourites.");
+        const savedIds = result.poemIds.filter((id) => content.poems.some((poem) => poem.id === id));
+        favouritePoems = [...new Set([...savedIds, ...favouritePoems])];
+        favouritesLoaded = true;
+        try {
+          window.localStorage.setItem("rizul-world-favourite-poems", JSON.stringify(favouritePoems));
+        } catch {
+          // Neon remains the source of persistence when browser storage is unavailable.
+        }
+        renderCurrentPoem();
+        await saveFavouritesToNeon();
+      } catch {
+        favouritesLoaded = false;
+        byId("poemStatus").textContent = "Neon couldn't load favourites. Any changes are saved on this device.";
+      }
+    }
+
+    loadFavouritesFromNeon();
   }
 
   function renderAdoreLetter() {
@@ -363,12 +414,11 @@
     const resultPreview = byId("photoResultPreview");
     const resultCaption = byId("photoGeneratedCaption");
     const maxFileSize = 10 * 1024 * 1024;
-    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+    const maxCompressedSize = 2_900_000;
+    const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"]);
     let selectedPhoto = null;
     let localPreviewUrl = "";
-    status.textContent = content.photoAgentEndpoint
-      ? "Choose a photo to see a private preview."
-      : "Private previews are ready. Connect your Vercel API endpoint in content.js to enable AI edits and captions.";
+    status.textContent = "Choose a photo to preview it privately.";
 
     function clearResult() {
       resultCard.hidden = true;
@@ -381,6 +431,52 @@
       if (!localPreviewUrl) return;
       URL.revokeObjectURL(localPreviewUrl);
       localPreviewUrl = "";
+    }
+
+    async function preparePhotoForCaption(photo) {
+      const sourceUrl = URL.createObjectURL(photo);
+      try {
+        const image = new Image();
+        await new Promise((resolve, reject) => {
+          image.addEventListener("load", resolve, { once: true });
+          image.addEventListener("error", () => reject(new Error("This browser couldn't read that photo. Try a JPG or PNG.")), { once: true });
+          image.src = sourceUrl;
+        });
+
+        const canvas = document.createElement("canvas");
+        const context = canvas.getContext("2d");
+        if (!context) throw new Error("This browser can't prepare the photo for captioning.");
+
+        const longestSide = Math.max(image.naturalWidth, image.naturalHeight);
+        let compressedPhoto = null;
+        for (const maxDimension of [1600, 1280, 1024]) {
+          const scale = Math.min(1, maxDimension / longestSide);
+          canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+          canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+          context.drawImage(image, 0, 0, canvas.width, canvas.height);
+
+          for (const quality of [.82, .68, .55]) {
+            const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", quality));
+            if (!blob) throw new Error("This browser couldn't compress the photo.");
+            if (blob.size <= maxCompressedSize) {
+              compressedPhoto = blob;
+              break;
+            }
+          }
+          if (compressedPhoto) break;
+        }
+        if (!compressedPhoto) throw new Error("This photo couldn't be compressed small enough. Try a smaller image.");
+
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.addEventListener("load", () => resolve(reader.result), { once: true });
+          reader.addEventListener("error", () => reject(new Error("This browser couldn't prepare the photo.")), { once: true });
+          reader.readAsDataURL(compressedPhoto);
+        });
+        return { mimeType: "image/jpeg", imageData: String(dataUrl).split(",")[1] };
+      } finally {
+        URL.revokeObjectURL(sourceUrl);
+      }
     }
 
     input.addEventListener("change", () => {
@@ -399,7 +495,7 @@
         selectedPhoto = null;
         releaseLocalPreview();
         previewGrid.hidden = true;
-        status.textContent = "Please choose a JPG, PNG, or WebP image.";
+        status.textContent = "Please choose a JPG, PNG, WebP, or HEIC image.";
         return;
       }
 
@@ -416,64 +512,45 @@
       localPreviewUrl = URL.createObjectURL(selectedPhoto);
       originalPreview.src = localPreviewUrl;
       previewGrid.hidden = false;
-      status.textContent = content.photoAgentEndpoint
-        ? "Preview ready. The photo stays on this device until you press Make it adorable."
-        : "Private preview ready. Add your deployed Vercel API URL in content.js to enable AI editing.";
+      status.textContent = "Private preview ready. Generate a caption whenever you're ready.";
     });
 
     resultPreview.addEventListener("error", () => {
       resultCard.hidden = true;
-      status.textContent = "The AI returned an image that could not be loaded. Check that the result URL is publicly available over HTTPS.";
+      status.textContent = "The selected photo preview couldn't be displayed.";
     });
 
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (!selectedPhoto) {
-        status.textContent = "Choose a photo before asking for an edit.";
+        status.textContent = "Choose a photo before generating a caption.";
         input.focus();
         return;
       }
 
-      const endpointValue = String(content.photoAgentEndpoint || "").trim();
-      if (!endpointValue) {
-        status.textContent = "Your photo is still private. Set photoAgentEndpoint in content.js after deploying the Vercel API.";
-        return;
-      }
-
-      let endpoint;
-      try {
-        endpoint = new URL(endpointValue);
-      } catch {
-        status.textContent = "The photo AI endpoint in content.js is not a valid URL.";
-        return;
-      }
-
-      const isLocalDevelopment = ["localhost", "127.0.0.1"].includes(endpoint.hostname);
-      if (endpoint.protocol !== "https:" && !(isLocalDevelopment && endpoint.protocol === "http:")) {
-        status.textContent = "The photo AI endpoint must use HTTPS.";
-        return;
-      }
-
       const photoBeingSent = selectedPhoto;
-      const requestBody = new FormData();
-      requestBody.append("photo", photoBeingSent, photoBeingSent.name);
-      requestBody.append("prompt", content.photoAgentPrompt);
       input.disabled = true;
       submit.disabled = true;
       submit.setAttribute("aria-busy", "true");
-      status.textContent = "Making your photo a little more lovely. This can take a moment…";
+      status.textContent = "Writing a little caption. This can take a moment…";
 
       try {
         let response;
         try {
-          response = await fetch(endpoint.href, { method: "POST", body: requestBody });
-        } catch {
-          status.textContent = "Couldn't reach the photo AI service. Check the endpoint and its CORS settings.";
+          const preparedPhoto = await preparePhotoForCaption(photoBeingSent);
+          response = await fetch("/api/photo-caption", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ...preparedPhoto, prompt: content.photoAgentPrompt })
+          });
+        } catch (error) {
+          status.textContent = error instanceof Error ? error.message : "Couldn't reach the photo caption service.";
           return;
         }
 
         if (!response.ok) {
-          status.textContent = `The photo AI service returned an error (${response.status}). Please try again later.`;
+          const failure = await response.json().catch(() => null);
+          status.textContent = failure?.error || `The photo caption service returned an error (${response.status}).`;
           return;
         }
 
@@ -485,31 +562,27 @@
           return;
         }
 
-        if (!result || typeof result.caption !== "string" || !result.caption.trim() || typeof result.imageUrl !== "string" || !result.imageUrl.trim()) {
-          status.textContent = "The photo AI response needs both a caption and an image URL.";
-          return;
-        }
-
-        let imageUrl;
-        try {
-          imageUrl = new URL(result.imageUrl, endpoint.href);
-        } catch {
-          status.textContent = "The photo AI returned an invalid image URL.";
-          return;
-        }
-
-        const isLocalImage = ["localhost", "127.0.0.1"].includes(imageUrl.hostname) && imageUrl.protocol === "http:";
-        if (imageUrl.protocol !== "https:" && !isLocalImage) {
-          status.textContent = "The edited image must be returned from a secure HTTPS URL.";
+        if (!result || typeof result.caption !== "string" || !result.caption.trim()) {
+          status.textContent = "The AI caption service returned no caption.";
           return;
         }
 
         const caption = result.caption.trim().slice(0, 500);
         resultPreview.alt = caption;
-        resultPreview.src = imageUrl.href;
+        resultPreview.src = localPreviewUrl;
         resultCaption.textContent = caption;
         resultCard.hidden = false;
-        status.textContent = "A little photo magic, made just for you.";
+        try {
+          const saveResponse = await fetch("/api/photos", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ caption, imageUrl: null })
+          });
+          if (!saveResponse.ok) throw new Error(`Neon returned ${saveResponse.status}.`);
+          status.textContent = "Your caption is ready and saved to Neon.";
+        } catch {
+          status.textContent = "Your caption is ready, but Neon couldn't save it.";
+        }
       } finally {
         input.disabled = false;
         submit.disabled = false;
@@ -787,6 +860,10 @@
     const baseStarCount = 72;
     const maxStarCount = 122;
     let stars = [];
+    let wishes = [];
+    let wishesLoaded = false;
+    let wishSaveTimeout = 0;
+    let wishSaveQueue = Promise.resolve();
     let width = 0;
     let height = 0;
     let pixelRatio = 1;
@@ -869,17 +946,109 @@
       }, reduceMotion ? 0 : 180);
     }
 
+    function normalizeWishes(value) {
+      if (!Array.isArray(value)) return [];
+      return value
+        .filter((wish) => wish && Number.isFinite(wish.x) && Number.isFinite(wish.y) &&
+          wish.x >= 0 && wish.x <= 1 && wish.y >= 0 && wish.y <= 1)
+        .map(({ x, y }) => ({
+          x: Math.round(x * 10000) / 10000,
+          y: Math.round(y * 10000) / 10000
+        }))
+        .slice(-maxStarCount + baseStarCount);
+    }
+
+    function mergeWishes(first, second) {
+      const unique = new Map();
+      [...first, ...second].forEach((wish) => unique.set(`${wish.x}:${wish.y}`, wish));
+      return [...unique.values()].slice(-maxStarCount + baseStarCount);
+    }
+
+    function renderWishes() {
+      stars.splice(baseStarCount);
+      wishes.forEach((wish) => {
+        stars.push({
+          x: wish.x * width,
+          y: wish.y * height,
+          radius: 2,
+          alpha: 1,
+          phase: 0,
+          wishedAt: 0
+        });
+      });
+      draw(performance.now());
+    }
+
+    function saveLocalWishes() {
+      try {
+        window.localStorage.setItem("rizul-world-sky-wishes", JSON.stringify(wishes));
+      } catch {
+        message.textContent = "This browser couldn't save your stars locally.";
+      }
+    }
+
+    function saveWishesToNeon() {
+      window.clearTimeout(wishSaveTimeout);
+      wishSaveTimeout = window.setTimeout(() => {
+        wishSaveQueue = wishSaveQueue
+          .then(async () => {
+            const response = await fetch("/api/wishes", {
+              method: "PUT",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ wishes })
+            });
+            if (!response.ok) throw new Error(`Neon returned ${response.status}.`);
+          })
+          .catch(() => {
+            message.textContent = "Your star appeared, but Neon couldn't save it. It remains saved on this device.";
+          });
+      }, 250);
+    }
+
+    async function loadWishesFromNeon() {
+      try {
+        const local = JSON.parse(window.localStorage.getItem("rizul-world-sky-wishes") || "[]");
+        wishes = normalizeWishes(local);
+      } catch {
+        wishes = [];
+      }
+      renderWishes();
+
+      try {
+        const response = await fetch("/api/wishes");
+        if (!response.ok) throw new Error(`Neon returned ${response.status}.`);
+        const result = await response.json();
+        if (!result || !Array.isArray(result.wishes)) throw new Error("Neon returned invalid stars.");
+        const remote = normalizeWishes(result.wishes);
+        wishes = mergeWishes(remote, wishes);
+        wishesLoaded = true;
+        renderWishes();
+        saveLocalWishes();
+        if (JSON.stringify(wishes) !== JSON.stringify(remote)) saveWishesToNeon();
+      } catch {
+        message.textContent = "Neon couldn't load saved stars. New stars remain on this device.";
+      }
+    }
+
     canvas.addEventListener("click", (event) => {
       const bounds = canvas.getBoundingClientRect();
       if (stars.length >= maxStarCount) stars.splice(baseStarCount, 1);
+      if (wishes.length >= maxStarCount - baseStarCount) wishes.shift();
+      const wish = {
+        x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
+        y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height))
+      };
+      wishes.push(wish);
       stars.push({
-        x: event.clientX - bounds.left,
-        y: event.clientY - bounds.top,
+        x: wish.x * width,
+        y: wish.y * height,
         radius: 2,
         alpha: 1,
         phase: 0,
         wishedAt: performance.now()
       });
+      saveLocalWishes();
+      if (wishesLoaded) saveWishesToNeon();
       showSkyMessage();
       draw(performance.now());
       startAnimation();
@@ -907,6 +1076,7 @@
     }
 
     resize();
+    loadWishesFromNeon();
     startAnimation();
   }
 

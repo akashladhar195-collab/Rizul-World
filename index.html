@@ -2,7 +2,7 @@
 <html lang="en">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <meta name="theme-color" content="#f7f3ed">
     <meta name="description" content="A little world made with care, just for Rizul.">
     <title>A Little World for Rizul</title>
@@ -174,14 +174,14 @@
         <section class="photo-studio reveal" aria-labelledby="photoStudioTitle">
           <div class="photo-studio-heading">
             <p class="eyebrow">A little photo magic</p>
-            <h3 id="photoStudioTitle">A picture, made <em>extra lovely.</em></h3>
-            <p>Choose a photo for a soft, adorable touch and a caption made just for it.</p>
+            <h3 id="photoStudioTitle">A caption, made <em>just for you.</em></h3>
+            <p>Choose a photo and let AI write a short, thoughtful caption.</p>
           </div>
           <form class="photo-agent-form" id="photoAgentForm">
-            <label class="photo-upload-label" for="photoUpload">Choose a photo <span>JPG, PNG or WebP · up to 10 MB</span></label>
-            <input id="photoUpload" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required aria-describedby="photoPrivacyNote photoAgentStatus">
-            <p class="photo-privacy" id="photoPrivacyNote">Your photo stays on this device until you press “Make it adorable.” Then it is sent to the configured AI service for editing and captioning.</p>
-            <button class="button button-dark" id="photoAgentSubmit" type="submit">Make it adorable <span aria-hidden="true">✧</span></button>
+            <label class="photo-upload-label" for="photoUpload">Choose a photo <span>JPG, PNG, WebP or HEIC · up to 10 MB</span></label>
+            <input id="photoUpload" name="photo" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif" required aria-describedby="photoPrivacyNote photoAgentStatus">
+            <p class="photo-privacy" id="photoPrivacyNote">Your photo stays on this device until you generate a caption. A compressed copy is then sent to Google Gemini. Google's free service may use submitted content to improve its products, so don't upload sensitive photos. Only the caption is saved to Neon; the photo stays on this device.</p>
+            <button class="button button-dark" id="photoAgentSubmit" type="submit">Generate a caption <span aria-hidden="true">✧</span></button>
           </form>
           <p class="photo-agent-status" id="photoAgentStatus" role="status" aria-live="polite">Choose a photo to see a private preview.</p>
           <div class="photo-preview-grid" id="photoPreviewGrid" hidden>
@@ -192,7 +192,7 @@
             <figure class="photo-preview-card photo-result-card" id="photoResultCard" hidden>
               <img id="photoResultPreview" alt="">
               <figcaption>
-                <span>Made a little more lovely</span>
+                <span>AI-generated caption</span>
                 <span class="photo-generated-caption" id="photoGeneratedCaption"></span>
               </figcaption>
             </figure>

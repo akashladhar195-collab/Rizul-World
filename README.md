@@ -1,23 +1,28 @@
 # A Little World for Rizul
 
-A romantic, single-page keepsake made with HTML, CSS, and vanilla JavaScript. It runs directly from GitHub Pages; there is no build step, backend, or package installation.
+A romantic, single-page keepsake made with HTML, CSS, and vanilla JavaScript. Vercel serves the static site and its small serverless API; Neon stores the visitor's favourites, sky stars, and photo-result metadata.
 
-## View the site
+## Run and deploy
 
-Open `index.html` in a browser, or serve the project locally:
+For a static-only preview, open `index.html` or run:
 
 ```sh
 python3 -m http.server 4173
 ```
 
-Then visit `http://localhost:4173`. You can also publish the repository with GitHub Pages:
+Visit `http://localhost:4173`. The API routes need Vercel's local development server (`vercel dev`) and the environment variables below.
 
-1. Push the project to GitHub.
-2. In the repository, open **Settings → Pages**.
-3. Under **Build and deployment**, choose **Deploy from a branch**.
-4. Select the branch you want to publish and the **/(root)** folder, then save.
+To deploy the site and API together:
 
-The site entry point and all assets are in the repository root, and all project asset references are relative paths.
+1. Create a Neon project and copy its pooled connection string.
+2. In the Neon SQL Editor, run [`db/schema.sql`](./db/schema.sql).
+3. Import this repository into Vercel. It uses `npm run build` and publishes `dist`.
+4. Create a Gemini API key in [Google AI Studio](https://aistudio.google.com/api-keys).
+5. In Vercel **Settings → Environment Variables**, set `DATABASE_URL` to the Neon connection string, `ANONYMOUS_SESSION_SECRET` to a random secret of at least 32 bytes, and `GEMINI_API_KEY` to the Gemini key. Add them for Production (and Preview if needed), then redeploy. Vercel Hobby supports project environment variables; a Pro plan is not needed.
+
+Generate a signing secret locally with `openssl rand -base64 32`. Never put either secret in `content.js`, browser code, or a commit. [`.env.example`](./.env.example) lists the required names. GitHub Pages can still host the static files, but it cannot run these API routes or connect to Neon.
+
+The API uses a signed, HTTP-only cookie to associate data with the same browser; it does not provide sign-in or cross-device syncing. The passphrase is a playful interaction, not security: its value is part of the client-side JavaScript and should not be used to protect private information.
 
 ## Project files
 
@@ -27,6 +32,8 @@ styles.css    Responsive layout, visual design, and animations
 content.js    Editable letters, poems, music entries, captions, and secret word
 script.js     Page interactions, gallery, dialogs, canvas sky, and navigation
 images/       The original photographs used in the gallery
+api/          Vercel Functions for Neon data and AI photo captions
+db/schema.sql Neon tables required by the API
 ```
 
 ## Personalize the words and photographs
@@ -43,23 +50,14 @@ Edit the `SITE_CONTENT` object in `content.js`:
 - `skyMessages` controls the messages shown when a star is added.
 - `secretPassphrase`, `secretHint`, and `finalLetter` customize the final surprise.
 - `musicSource` is empty by default. It controls the existing optional ambient-sound toggle; to enable it, add a local audio file you have permission to use and set its relative path. It starts off and never autoplays.
-- `photoAgentEndpoint` is the full HTTPS URL of your deployed Vercel photo API. It is intentionally empty until the backend is ready. `photoAgentPrompt` controls the requested photo treatment. The browser only previews a selected image locally; it sends the photo after the visitor presses **Make it adorable**.
+- `photoAgentPrompt` gives Gemini optional caption-writing guidance. The browser previews the original image locally, compresses it, and sends it for captioning only after the visitor presses **Generate a caption**.
 
-The passphrase is a playful interaction, not security: its value is part of the client-side JavaScript and should not be used to protect private information.
-
-Poem favourites are saved in the visitor's browser with LocalStorage. The poetry copy button requires browser clipboard permission; if that is unavailable, the poem can still be selected and copied manually.
+Poem favourites and sky-star positions sync to Neon and are also kept in LocalStorage as a fallback. Captions are generated with Gemini and saved in Neon; uploaded images are not stored by this app. Each browser gets its own anonymous data record. The caption API limits each browser cookie to 10 requests per 24 hours. The poetry copy button requires browser clipboard permission; if that is unavailable, the poem can still be selected and copied manually.
 
 ### Connect the AI photo studio
 
-The static GitHub Pages site cannot securely hold an AI API key or edit photos by itself. Configure a Vercel serverless endpoint in `photoAgentEndpoint` after deploying it. The frontend sends a `multipart/form-data` `POST` containing `photo` (the image) and `prompt` (the requested treatment). Return JSON in this shape:
+The photo studio generates captions; it does not edit or upload images to storage. The server-side Vercel Function sends a compressed image to Gemini and stores only the caption in Neon. To enable it, add `GEMINI_API_KEY` to the Vercel project's Production environment variables. The Gemini free tier has usage limits and may use submitted content to improve Google products, so don't upload sensitive photos. Read Google's [Gemini API pricing](https://ai.google.dev/gemini-api/docs/pricing) and [data terms](https://ai.google.dev/gemini-api/terms) before enabling it.
 
-```json
-{
-  "caption": "A little sunshine, saved in a frame.",
-  "imageUrl": "https://your-vercel-blob-url/edited-photo.webp"
-}
-```
-
-Recommended setup: use a Vercel Function for the API, OpenAI's vision and image-editing APIs for the caption and gentle enhancement, Vercel Blob for the edited image, and Neon for small metadata such as the caption and Blob URL. Keep provider keys in Vercel environment variables, never in `content.js`. Configure the endpoint's CORS allowlist for the published site; validate image MIME type and size server-side, rate-limit requests, and define a retention/deletion policy. The client accepts JPG, PNG, or WebP up to 10 MB and displays a local preview before any upload.
+Keep provider keys in server-side environment variables, never in `content.js`. The browser converts photos to a smaller JPEG before sending them to the same-origin API; it accepts JPG, PNG, WebP, or HEIC up to 10 MB and displays a local preview.
 
 Google Fonts are requested for Playfair Display, DM Sans, and Caveat; the site falls back to system fonts if they are unavailable. No music file or additional third-party library is included.

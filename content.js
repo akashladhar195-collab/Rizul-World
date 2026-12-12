@@ -9,11 +9,10 @@ window.SITE_CONTENT = {
       "I hope you find reasons to smile, room to rest, and kind things waiting around the corner. You deserve tenderness on ordinary days, too.",
       "Whenever a day feels long, let this be a little note saying: you are thought of, you are appreciated, and I am cheering you on."
     ],
-    signature: "With care, me"
+    signature: "With care, Akash"
   },
 
-  photoAgentEndpoint: "",
-  photoAgentPrompt: "Create a gentle, adorable editorial enhancement of this photo. Preserve the person's identity and natural appearance; use subtle warm light and soft rose tones. Return the edited image and one short, affectionate caption.",
+  photoAgentPrompt: "Write one warm, natural caption. Describe only what is visible; do not guess names or relationships.",
 
   poems: [
     {

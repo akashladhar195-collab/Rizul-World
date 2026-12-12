@@ -1,6 +1,9 @@
 .DS_Store
 Thumbs.db
 .neon
+.env
+.env.*
+!.env.example
 node_modules/
 dist/
 rizul-little-world-repo.zip
